@@ -1,0 +1,69 @@
+name: Build APK
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'DevTab-android.zip'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: devtab-phase0-build
+  cancel-in-progress: true
+
+jobs:
+  phase0:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: JDK 17
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Clean source tree and Gradle wrapper
+        run: |
+          cp -r phase0-overlay /tmp/devtab-ov
+          bash /tmp/devtab-ov/ci/merge-source.sh
+      - name: Test-only CI signing key
+        run: bash ci/setup-test-keystore.sh
+      - name: Build and unit tests
+        id: build
+        run: bash ci/run-build.sh
+      - name: Emulator smoke and screenshots
+        id: emulator
+        if: steps.build.outcome == 'success'
+        continue-on-error: true
+        uses: reactivecircus/android-emulator-runner@v2.38.0
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: Nexus 6
+          force-avd-creation: false
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot-save
+          disable-animations: false
+          script: bash ci/emulator-smoke.sh
+      - name: Upload backup artifacts
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: devtab-phase0-results-${{ github.run_number }}
+          if-no-files-found: ignore
+          retention-days: 14
+          path: |
+            app/build/outputs/apk/**/*.apk
+            app/build/test-results/**/*.xml
+            artifacts/**
+      - name: Publish prerelease and status
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          BUILD_OUTCOME: ${{ steps.build.outcome }}
+          EMULATOR_OUTCOME: ${{ steps.emulator.outcome }}
+        run: python3 ci/publish_status.py
