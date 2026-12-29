@@ -1,1 +1,5 @@
-# temporary permission probe
+.gradle/
+**/build/
+local.properties
+*.iml
+.idea/
